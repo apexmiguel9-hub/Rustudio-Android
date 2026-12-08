@@ -1548,6 +1548,26 @@ impl PostFx {
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         let load = wgpu::LoadOp::Load;
 
+        {
+            static PFX_DIAG: std::sync::Once = std::sync::Once::new();
+            PFX_DIAG.call_once(|| {
+                log::info!(
+                    target: "rustudio::gpu",
+                    "diag postfx: hdr_fmt={:?} is_pvr={} exp={} mode={} flags={} cc_r={:?} dof={} bloom={} sr={} blur={}",
+                    self.hdr_format,
+                    self.is_powervr,
+                    params.exposure,
+                    params.tonemap_mode as u32,
+                    flags,
+                    cc_r,
+                    need_dof,
+                    bloom_on,
+                    sr_on,
+                    need_blur,
+                );
+            });
+        }
+
         if (self.is_powervr || cfg!(target_os = "android")) && !need_dof && !bloom_on && !sr_on && !need_blur {
             // Fast path: no optional PostFX active — run tone-mapping/CC directly without
             // touching optional DoF/Bloom/SunRays/Blur targets.

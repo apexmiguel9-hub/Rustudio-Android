@@ -6552,7 +6552,8 @@ impl Renderer {
             1,
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
         );
         let display_view = display.create_view(&Default::default());
         self.postfx.rebuild_targets(device, size, samples, &hdr_view, &depth_view);
@@ -8827,7 +8828,35 @@ impl Renderer {
             }
         }
         crate::gpu_timing::mark(&mut encoder, "gpu: ssao");
-        if !self.defer_postfx {
+        let diag_pass = std::env::var("RUSTUDIO_DIAG_PASS").ok();
+        if diag_pass.as_deref() == Some("clear_display") {
+            let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("diag clear_display"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.display_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: 1.0, b: 1.0, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        } else if diag_pass.as_deref() == Some("copy_hdr") && target.hdr.format() == target.display.format() {
+            encoder.copy_texture_to_texture(
+                target.hdr.as_image_copy(),
+                target.display.as_image_copy(),
+                wgpu::Extent3d {
+                    width: target.size[0],
+                    height: target.size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+        } else if !self.defer_postfx {
             self.postfx.encode(
                 device,
                 queue,
