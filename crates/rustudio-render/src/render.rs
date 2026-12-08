@@ -8276,6 +8276,11 @@ impl Renderer {
                 }
             }
         };
+        let clear_hdr = if std::env::var("RUSTUDIO_DIAG_PASS").ok().as_deref() == Some("clear_hdr") {
+            wgpu::Color { r: 1.0, g: 0.0, b: 1.0, a: 1.0 }
+        } else {
+            wgpu::Color::BLACK
+        };
         let scene_pass = |encoder: &mut wgpu::CommandEncoder, label: &str, first: bool, last: bool, resolve: bool| {
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
@@ -8284,7 +8289,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: (resolve && samples > 1).then_some(&target.hdr_view),
                     ops: wgpu::Operations {
-                        load: if first { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load },
+                        load: if first { wgpu::LoadOp::Clear(clear_hdr) } else { wgpu::LoadOp::Load },
                         store: if last && samples > 1 { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
                     },
                 })],
@@ -8422,6 +8427,31 @@ impl Renderer {
 
             unbind();
             let gl_sky_first = self.caps.backend == wgpu::Backend::Gl;
+            {
+                static DIAG_LOGGED: std::sync::Once = std::sync::Once::new();
+                DIAG_LOGGED.call_once(|| {
+                    log::info!(
+                        target: "rustudio::gpu",
+                        "diag frame: hdr_fmt={:?} samples={} size={:?} reduced={} storage_lights={} vtx_ssbo={} r8_storage={} hdr_float_rt={} sky={} gl_sky_first={} static_runs={} opaque_runs={} defer_postfx={} max_tex={} max_ssbo={} max_ubo={}",
+                        scene_hdr_format(&self.caps),
+                        samples,
+                        target.size,
+                        self.reduced,
+                        self.caps.storage_lights(),
+                        self.caps.vertex_storage_buffers(3),
+                        self.caps.r8_storage,
+                        self.caps.hdr_float_rt,
+                        frame.sky,
+                        gl_sky_first,
+                        static_ranges.len(),
+                        opaque_runs.len(),
+                        self.defer_postfx,
+                        self.caps.limits.max_sampled_textures_per_shader_stage,
+                        self.caps.limits.max_storage_buffers_per_shader_stage,
+                        self.caps.limits.max_uniform_buffer_binding_size,
+                    );
+                });
+            }
             if gl_sky_first && frame.sky {
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_bind_group(1, &self.textures[0], &[]);
