@@ -31,6 +31,7 @@ pub(crate) fn scene_hdr_format(caps: &crate::gpu_caps::GpuCaps) -> wgpu::Texture
         wgpu::TextureFormat::Rgba8Unorm
     } else if cfg!(target_os = "android")
         && caps.backend != wgpu::Backend::Gl
+        && !caps.is_powervr()
         && caps.features.contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
     {
         wgpu::TextureFormat::Rg11b10Ufloat

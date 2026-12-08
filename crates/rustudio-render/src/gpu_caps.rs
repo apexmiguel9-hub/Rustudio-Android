@@ -78,7 +78,8 @@ impl GpuCaps {
                         | wgpu::TextureFormatFeatureFlags::BLENDABLE,
                 )
         };
-        let pvr = is_powervr_gl(&device.adapter_info());
+        let force_no_float_rt = std::env::var("RUSTUDIO_HDR_FLOAT_RT").ok().as_deref() == Some("0");
+        let pvr = is_powervr_gl(&device.adapter_info()) || force_no_float_rt;
         caps.hdr_float_rt = !pvr && float_rt_ok(wgpu::TextureFormat::Rgba16Float);
         caps.r16_float_rt = !pvr
             && float_rt_ok(wgpu::TextureFormat::R16Float)
@@ -91,7 +92,8 @@ impl GpuCaps {
     /// adapter-specific format feature.
     pub fn of_device(device: &wgpu::Device) -> Self {
         let info = device.adapter_info();
-        let pvr = is_powervr_gl(&info);
+        let force_no_float_rt = std::env::var("RUSTUDIO_HDR_FLOAT_RT").ok().as_deref() == Some("0");
+        let pvr = is_powervr_gl(&info) || force_no_float_rt;
         let limits = device.limits();
         let mut downlevel = wgpu::DownlevelFlags::compliant();
         downlevel.set(wgpu::DownlevelFlags::COMPUTE_SHADERS, limits.max_compute_workgroups_per_dimension > 0);
