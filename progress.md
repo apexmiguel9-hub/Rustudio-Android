@@ -70,3 +70,66 @@ Se excluyó `Rg11b10Ufloat` en GPUs PowerVR para usar `Rgba16Float` (probado y f
 ## Verificación
 - Compilado en GitHub Actions (run `48196206043`) en modo `--release` (`arm64-v8a`) e instalado vía `adb` en el **Motorola Moto G56 5G** sin flags temporales (`debug.rustudio.env` vacío).
 - Resultado visual confirmado: cielo, atmósfera/niebla, grid, Baseplate, SpawnLocation con decal y Parts semitransparentes renderizan correctamente en **Vulkan** con `postfx` activo.
+
+---
+
+# Roadmap: Mesh Edit Mode & Herramientas de Modelado (UI + Core Rust + MCP)
+
+Objetivo: convertir a **Rustudio** en un entorno todo-en-uno (crear juegos, UI, scripting, animación y **modelado 3D estilo Blender**), exponiendo cada herramienta tanto en la **UI táctil/desktop** como en **tools MCP** para que la IA pueda modelar con la misma precisión que un humano.
+
+## Arquitectura base
+- **Núcleo geométrico (`crates/rustudio-core/src/editable_mesh.rs`):** representación editable (`EditableMesh` con vértices, aristas, caras/polígonos, normales, UVs y grupos/materiales) independiente de la UI, apoyada en `mesh.rs` y `mesh_bvh.rs`.
+- **Sincronización con escena y renderer:** conversión bidireccional entre primitivas (`Block`, `Sphere`, `Wedge`, `CornerWedge`, `Cylinder`), `MeshPart` y `EditableMesh`, recompilando buffers de render en tiempo real.
+- **Paridad UI ↔ MCP (`src/mcp/`):** cada operación del núcleo se conecta tanto a los botones del ribbon de `Edit Mode` como a una tool MCP en `tools_extra.rs` / `exec_extra.rs`.
+
+---
+
+## Fases de implementación
+
+### Fase 1 — Base de `Edit Mode` en UI + Selección y Transformación (Core + MCP)
+- **UI (Ribbon + Viewport):**
+  - Pestaña / modo **`Edit Mode`** en el ribbon superior (junto a `Plugins` / `+` o activable desde `Model`).
+  - Conversión automática de primitiva (`Part`) o `MeshPart` seleccionado a malla editable al entrar a `Edit Mode`.
+  - Selector de sub-elemento: **Vertex**, **Edge**, **Face**.
+  - Renderizado de wireframe, vértices y caras seleccionadas en el viewport 3D + selección táctil/raycast usando `mesh_bvh.rs`.
+  - Reutilización de los gizmos actuales (**Move**, **Rotate**, **Scale**) para transformar vértices, aristas o caras seleccionadas (incluyendo *Proportional Editing* opcional más adelante).
+- **MCP:**
+  - `mesh_enter_edit_mode` / `mesh_exit_mode`
+  - `mesh_select_elements` (por índice, caja, normal o posición)
+  - `mesh_transform_selection` (trasladar, rotar, escalar selección)
+  - `mesh_get_topology` (inspeccionar vértices/aristas/caras actuales para que la IA razone sobre la malla)
+
+### Fase 2 — Herramientas esenciales de modelado (Core + MCP)
+- **Herramientas en barra de `Edit Mode`:**
+  - **Extrude** (caras, aristas y vértices, extrusión por normal o eje).
+  - **Inset** (caras individuales o región).
+  - **Bevel** (aristas y vértices con segmentos y perfil).
+  - **Subdivide** (subdivisión simple y suavizada).
+  - **Loop Cut & Slide** (cortes de bucle en quads).
+  - **Merge / Dissolve / Delete** (vértices al centro, por distancia, colapsar aristas/caras).
+  - **Fill / Bridge Edge Loops** (cerrar caras y unir bucles).
+  - **Normals & Shading** (recalcular normales afuera/adentro, voltear normales, Smooth / Flat shading).
+- **MCP:**
+  - `mesh_extrude`, `mesh_inset`, `mesh_bevel`, `mesh_subdivide`, `mesh_loop_cut`, `mesh_merge`, `mesh_fill`, `mesh_recalc_normals`.
+
+### Fase 3 — Stack de Modificadores no destructivos (Core + MCP)
+- **Modificadores:**
+  - **Mirror** (ejes X/Y/Z, clipping y merge threshold).
+  - **Subdivision Surface** (Catmull-Clark).
+  - **Solidify** (grosor uniforme y offset).
+  - **Array** (lineal, por offset relativo/constante o circular).
+  - **Decimate / Triangulate** (optimización de polígonos para móvil/Roblox).
+- **UI + MCP:**
+  - Panel lateral de Modifiers con ordenamiento, toggle en vivo y botón **Apply**.
+  - Tools MCP: `mesh_add_modifier`, `mesh_update_modifier`, `mesh_apply_modifier`, `mesh_remove_modifier`.
+
+### Fase 4 — Editor UV, Pintura y Exportación (Core + MCP)
+- **UVs:**
+  - Proyecciones básicas (Box, Planar, Cylindrical, Smart UV Project) y *Unwrap* por *Seams* (costuras marcadas en aristas).
+  - Visor/Editor 2D de UVs para ajustar islas y escalas.
+  - Asistente/micro-IA para auto-empaquetado y unwrap limpio de UVs.
+- **Pintura y exportación:**
+  - Pintura de vértices / texturas directamente sobre la malla en el viewport.
+  - Exportación limpia a `.obj` / `.glb` y guardado nativo dentro del proyecto `.rbxl` / `.rbxm`.
+- **MCP:**
+  - `mesh_mark_seam`, `mesh_uv_unwrap`, `mesh_uv_pack`, `mesh_export`.
