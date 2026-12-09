@@ -27,16 +27,18 @@ pub enum RibbonTab {
     Ui,
     Script,
     Plugins,
+    Edit,
 }
 
 impl RibbonTab {
-    pub const ALL: [RibbonTab; 6] = [
+    pub const ALL: [RibbonTab; 7] = [
         RibbonTab::Home,
         RibbonTab::Model,
         RibbonTab::Avatar,
         RibbonTab::Ui,
         RibbonTab::Script,
         RibbonTab::Plugins,
+        RibbonTab::Edit,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -46,6 +48,7 @@ impl RibbonTab {
             RibbonTab::Ui => "UI",
             RibbonTab::Script => "Script",
             RibbonTab::Plugins => "Plugins",
+            RibbonTab::Edit => "Edit",
         }
     }
 
@@ -57,6 +60,7 @@ impl RibbonTab {
             RibbonTab::Ui => "app-window",
             RibbonTab::Script => "file-code",
             RibbonTab::Plugins => "plug",
+            RibbonTab::Edit => "box-model",
         }
     }
 }

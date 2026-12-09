@@ -634,6 +634,9 @@ impl Editor {
     }
 
     fn gizmo_frame(&self) -> Option<(Vec3, Mat3, Vec3)> {
+        if let Some(f) = self.mesh_edit_gizmo_frame() {
+            return Some(f);
+        }
         let parts = self.selected_parts();
         if parts.is_empty() {
             return None;
@@ -934,6 +937,9 @@ impl Editor {
         } else {
             axes.col(handle.axis.min(2)).normalize_or(Vec3::Z)
         };
+        if self.mesh_edit.active {
+            let _ = self.begin_mesh_edit_drag(world_axis);
+        }
         let dir = world_axis * handle.sign;
         let start_param = ray.closest_on_line(origin, dir).unwrap_or(0.0);
         let center_px = self.game.cam.project(rect, origin).unwrap_or(p);
@@ -1035,6 +1041,10 @@ impl Editor {
             Tool::Select | Tool::None | Tool::Transform => return,
         };
         drag.amount = wanted;
+        if self.mesh_edit.active && self.mesh_edit.drag_start_verts.is_some() {
+            let _ = self.update_mesh_edit_drag(h.tool, h.axis, h.sign, wanted, uniform);
+            return;
+        }
         if let Some(jd) = drag.joint_drag.clone() {
             let e_axis = if h.tool == Tool::Rotate {
                 (drag.axes.transpose() * drag.world_axis).normalize_or(Vec3::Z)
@@ -1116,6 +1126,10 @@ impl Editor {
 
     pub(crate) fn finish_drag(&mut self) {
         let Some(drag) = self.drag.take() else { return };
+        if self.mesh_edit.active && self.mesh_edit.drag_start_verts.is_some() {
+            self.finish_mesh_edit_drag();
+            return;
+        }
         if let Some(jd) = drag.joint_drag {
             if drag.amount.abs() > 1e-5 {
                 self.commit_joint_pose_edit(jd.rig_r, &jd.part1_name, jd.current_transform);
@@ -2300,6 +2314,9 @@ impl Editor {
         if resp.clicked_by(PointerButton::Primary) && !plugin_owns_viewport && !modal_open && !press_started_on_overlay && !ui_scrolling && self.tool != Tool::None && !in_game && !press_taken && !brushing && !gui_drag_took && !joystick_or_look_busy && !pointer_on_joystick && !press_started_on_joystick && !pointer_on_mobile_win && !pointer_on_overlay {
             if let Some(p) = pointer {
                 if hover_handle.is_none() && self.handle_at(rect, &handles, p).is_none() {
+                    if self.mesh_edit.active && self.pick_mesh_edit_element(rect, p, ctrl || shift) {
+                        // Element picked in Mesh Edit Mode.
+                    } else {
                     // A GUI object under the cursor is picked first, as in Studio.
                     let hit = self.game
                         .gui
@@ -2321,6 +2338,7 @@ impl Editor {
                         }
                         (None, false) => self.game.doc.selection.clear(),
                         (None, true) => {}
+                    }
                     }
                 }
             }
@@ -2391,6 +2409,9 @@ impl Editor {
             if let (Some(a), Some(b)) = (self.game.cam.project(rect, o - axis * 1000.0), self.game.cam.project(rect, o + axis * 1000.0)) {
                 painter.with_clip_rect(rect).line_segment([a, b], Stroke::new(1.0, Color32::WHITE));
             }
+        }
+        if !self.clean_view {
+            self.draw_mesh_edit_overlay(rect, &painter);
         }
         if !self.clean_view
             && self.part_drag.is_none()

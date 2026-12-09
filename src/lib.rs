@@ -95,6 +95,7 @@ pub mod terrain_gen;
 pub mod studio_ui;
 pub mod studio_actions;
 pub mod studio_hooks;
+pub mod mesh_edit;
 pub mod studio_ribbon;
 pub mod service_visibility;
 pub mod studio_panels;

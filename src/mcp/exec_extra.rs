@@ -239,6 +239,120 @@ impl Editor {
         }
 
         match tool {
+            // ---- Mesh Edit Mode (Phase 1) ----
+            "mesh_enter_edit_mode" => {
+                self.mcp_writable_extra()?;
+                let target = s(a, "path").map(|p| tree::resolve(&self.game.doc, p)).transpose()?;
+                let host = self.enter_mesh_edit_mode(target)?;
+                let (vc, ec, fc) = self
+                    .mesh_edit
+                    .mesh
+                    .as_ref()
+                    .map(|m| (m.vertices.len(), m.edges.len(), m.faces.len()))
+                    .unwrap_or((0, 0, 0));
+                Ok(ToolResult::json(&json!({
+                    "active": true,
+                    "path": tree::path(&self.game.doc, host),
+                    "vertex_count": vc,
+                    "edge_count": ec,
+                    "face_count": fc,
+                })).into())
+            }
+            "mesh_exit_edit_mode" => {
+                self.exit_mesh_edit_mode();
+                Ok(ToolResult::json(&json!({ "active": false })).into())
+            }
+            "mesh_get_topology" => {
+                if !self.mesh_edit.active {
+                    return Ok(ToolResult::json(&json!({ "active": false })).into());
+                }
+                let include_geo = flag(a, "include_geometry", true);
+                let target_path = self.mesh_edit.target.map(|r| tree::path(&self.game.doc, r));
+                let m = self.mesh_edit.mesh.as_ref().ok_or("No active EditableMesh")?;
+                let mut res = json!({
+                    "active": true,
+                    "target": target_path,
+                    "mode": self.mesh_edit.mode.label(),
+                    "vertex_count": m.vertices.len(),
+                    "edge_count": m.edges.len(),
+                    "face_count": m.faces.len(),
+                    "selected_vertices": m.selected_vertices.iter().copied().collect::<Vec<_>>(),
+                    "selected_edges": m.selected_edges.iter().copied().collect::<Vec<_>>(),
+                    "selected_faces": m.selected_faces.iter().copied().collect::<Vec<_>>(),
+                });
+                if include_geo {
+                    res["vertices"] = json!(m.vertices.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>());
+                    res["edges"] = json!(m.edges);
+                    res["faces"] = json!(m.faces);
+                }
+                Ok(ToolResult::json(&res).into())
+            }
+            "mesh_select_elements" => {
+                if !self.mesh_edit.active {
+                    return Err("Not in Mesh Edit Mode (call mesh_enter_edit_mode first)".into());
+                }
+                if let Some(mode_s) = s(a, "mode") {
+                    self.mesh_edit.mode = match mode_s.to_ascii_lowercase().as_str() {
+                        "vertex" | "v" => rustudio_core::editable_mesh::ElementMode::Vertex,
+                        "edge" | "e" => rustudio_core::editable_mesh::ElementMode::Edge,
+                        "face" | "f" => rustudio_core::editable_mesh::ElementMode::Face,
+                        other => return Err(format!("Unknown element mode: {other}")),
+                    };
+                }
+                let clear = flag(a, "clear", false);
+                let additive = flag(a, "additive", false);
+                let mode = self.mesh_edit.mode;
+                let m = self.mesh_edit.mesh.as_mut().ok_or("No active EditableMesh")?;
+                if clear {
+                    m.clear_selection();
+                } else if let Some(arr) = a.get("indices").and_then(|v| v.as_array()) {
+                    if !additive {
+                        m.clear_selection();
+                    }
+                    for item in arr {
+                        if let Some(idx) = item.as_u64() {
+                            m.select_element(mode, idx as usize, true);
+                        }
+                    }
+                }
+                Ok(ToolResult::json(&json!({
+                    "mode": self.mesh_edit.mode.label(),
+                    "selected_vertex_count": m.selected_vertex_indices().len(),
+                })).into())
+            }
+            "mesh_transform_selection" => {
+                self.mcp_writable_extra()?;
+                if !self.mesh_edit.active {
+                    return Err("Not in Mesh Edit Mode (call mesh_enter_edit_mode first)".into());
+                }
+                let pivot = vec3_arg(a, "pivot").map(Vec3::from);
+                let moved = {
+                    let m = self.mesh_edit.mesh.as_mut().ok_or("No active EditableMesh")?;
+                    let mut count = m.selected_vertex_indices().len();
+                    if let Some(t) = vec3_arg(a, "translate") {
+                        count = m.translate_selection(Vec3::from(t));
+                    }
+                    if let Some(r) = vec3_arg(a, "rotate_deg") {
+                        let rot = Mat3::from_euler(
+                            glam::EulerRot::YXZ,
+                            r[1].to_radians(),
+                            r[0].to_radians(),
+                            r[2].to_radians(),
+                        );
+                        count = m.rotate_selection(rot, pivot);
+                    }
+                    if let Some(sc) = vec3_arg(a, "scale") {
+                        count = m.scale_selection(Vec3::from(sc), pivot);
+                    }
+                    count
+                };
+                self.sync_mesh_edit_to_doc();
+                Ok(ToolResult::json(&json!({
+                    "transformed_vertices": moved,
+                    "revision": self.mesh_edit.rev,
+                })).into())
+            }
+
             // ---- RuANIMATOR Suite ----
             "anim_list_rigs" => Ok(ToolResult::json(&self.mcp_anim_list_rigs()).into()),
             "anim_inspect_rig" => {

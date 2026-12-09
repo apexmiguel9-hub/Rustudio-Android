@@ -138,7 +138,7 @@ struct TopBarWidthCache {
     sync_full_w: f32,
     mcp_base_w: f32,
     collab_w: f32,
-    tab_widths: [f32; 6],
+    tab_widths: [f32; 7],
 }
 
 /// Width of the tab-aware collapsed quick-action bar (`n` x 28x24 `top_icon` buttons + 4px spacing).
@@ -150,6 +150,7 @@ fn collapsed_zone2_width(tab: RibbonTab) -> f32 {
         RibbonTab::Ui => 8,
         RibbonTab::Script => 7,
         RibbonTab::Plugins => 5,
+        RibbonTab::Edit => 5,
     };
     count as f32 * 28.0 + (count.saturating_sub(1)) as f32 * 4.0
 }
@@ -717,6 +718,13 @@ impl Editor {
                                 top_act(ui, ed, "link", "Smart Bones", "smart_bones");
                                 top_act(ui, ed, "settings", "Manage Plugins", "manage_plugins");
                             }
+                            RibbonTab::Edit => {
+                                top_act(ui, ed, "box-model", "Toggle Edit Mode", "mesh_edit_toggle");
+                                top_act(ui, ed, "point", "Vertex Mode", "mesh_edit_vertex");
+                                top_act(ui, ed, "line", "Edge Mode", "mesh_edit_edge");
+                                top_act(ui, ed, "polygon", "Face Mode", "mesh_edit_face");
+                                top_act(ui, ed, "x", "Clear Selection", "mesh_edit_clear_sel");
+                            }
                         }
 
                         if top_icon(ui, "arrow-back-up", pal.text, can_undo)
@@ -1081,6 +1089,21 @@ impl Editor {
                     self.rb(ui, "link", "Smart Bones", "smart_bones", sb_on, a);
                     divider(ui);
                     self.plugins_ribbon(ui);
+                }
+                RibbonTab::Edit => {
+                    use rustudio_core::editable_mesh::ElementMode;
+                    self.rb(ui, "box-model", "Edit Mode", "mesh_edit_toggle", self.mesh_edit.active, a);
+                    divider(ui);
+                    let m = self.mesh_edit.mode;
+                    self.rb(ui, "point", "Vertex", "mesh_edit_vertex", self.mesh_edit.active && m == ElementMode::Vertex, a);
+                    self.rb(ui, "line", "Edge", "mesh_edit_edge", self.mesh_edit.active && m == ElementMode::Edge, a);
+                    self.rb(ui, "polygon", "Face", "mesh_edit_face", self.mesh_edit.active && m == ElementMode::Face, a);
+                    divider(ui);
+                    self.rb(ui, "arrows-move", "Move", "tool_move", self.tool == Tool::Move, a);
+                    self.rb(ui, "resize", "Scale", "tool_scale", self.tool == Tool::Scale, a);
+                    self.rb(ui, "rotate-clockwise-2", "Rotate", "tool_rotate", self.tool == Tool::Rotate, a);
+                    divider(ui);
+                    self.rb(ui, "x", "Clear Sel", "mesh_edit_clear_sel", false, a);
                 }
             }
         });
@@ -2311,7 +2334,7 @@ impl Editor {
         let left_max_h = (left_bottom_limit - left_top).max(0.0);
         if left_max_h >= 44.0 {
             let (left_icons, left_dividers) = match self.ui.tab {
-                RibbonTab::Home | RibbonTab::Model | RibbonTab::Avatar | RibbonTab::Plugins => (7, 0),
+                RibbonTab::Home | RibbonTab::Model | RibbonTab::Avatar | RibbonTab::Plugins | RibbonTab::Edit => (7, 0),
                 RibbonTab::Ui => (4, 0),
                 RibbonTab::Script => (2, 0),
             };
@@ -2330,7 +2353,8 @@ impl Editor {
                                         RibbonTab::Home
                                         | RibbonTab::Model
                                         | RibbonTab::Avatar
-                                        | RibbonTab::Plugins => {
+                                        | RibbonTab::Plugins
+                                        | RibbonTab::Edit => {
                                             ed.rail_transform_tools(ui, a);
                                         }
                                         RibbonTab::Ui => {
@@ -2405,6 +2429,7 @@ impl Editor {
                 RibbonTab::Ui => (4, 1),
                 RibbonTab::Script => (7, 1),
                 RibbonTab::Plugins => (3, 0),
+                RibbonTab::Edit => (5, 0),
             };
             let right_avail_inner = (right_max_h - 8.0).max(34.0);
             let right_needs_scroll =
@@ -2491,6 +2516,15 @@ impl Editor {
                                             ed.rail_action(ui, "list-details", "Properties", "panel_properties", p, a);
                                             let o = ed.ui.panels_open.contains("Output");
                                             ed.rail_action(ui, "terminal", "Output", "panel_output", o, a);
+                                        }
+                                        RibbonTab::Edit => {
+                                            use rustudio_core::editable_mesh::ElementMode;
+                                            let m = ed.mesh_edit.mode;
+                                            ed.rail_action(ui, "box-model", "Edit Mode", "mesh_edit_toggle", ed.mesh_edit.active, a);
+                                            ed.rail_action(ui, "point", "Vertex", "mesh_edit_vertex", ed.mesh_edit.active && m == ElementMode::Vertex, a);
+                                            ed.rail_action(ui, "line", "Edge", "mesh_edit_edge", ed.mesh_edit.active && m == ElementMode::Edge, a);
+                                            ed.rail_action(ui, "polygon", "Face", "mesh_edit_face", ed.mesh_edit.active && m == ElementMode::Face, a);
+                                            ed.rail_action(ui, "x", "Clear Sel", "mesh_edit_clear_sel", false, a);
                                         }
                                 }
                             });
@@ -2598,7 +2632,7 @@ mod tests {
 
     #[test]
     fn ribbon_tab_dropdown_icons_exist() {
-        assert_eq!(super::RibbonTab::ALL.len(), 6);
+        assert_eq!(super::RibbonTab::ALL.len(), 7);
         for tab in super::RibbonTab::ALL {
             assert!(
                 rustudio_engine::ti::has(tab.icon()),

@@ -44,6 +44,7 @@ pub mod doc;
 /// Server ↔ client instance maps (Play replication) and their readers:
 /// Fx-hashed, as every frame looks up thousands of parts in them.
 pub type RefMap = std::collections::HashMap<rbx_dom_weak::types::Ref, rbx_dom_weak::types::Ref, rustc_hash::FxBuildHasher>;
+pub mod editable_mesh;
 pub mod editable_source;
 pub mod attachment;
 pub mod game_settings;

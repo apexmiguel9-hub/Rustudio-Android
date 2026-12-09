@@ -74,6 +74,11 @@ impl Editor {
         let open = |n: &str| Some(self.ui.panels_open.contains(n));
         match a {
             "new" | "open" | "open_roblox" | "open_folder" | "close_place" | "import_model" | "import_animation" | "import_image" | "import_audio" | "import_script" => (edit, None),
+            "mesh_edit_toggle" => (edit && (self.mesh_edit.active || sel), Some(self.mesh_edit.active)),
+            "mesh_edit_vertex" => (edit && self.mesh_edit.active, Some(self.mesh_edit.active && self.mesh_edit.mode == rustudio_core::editable_mesh::ElementMode::Vertex)),
+            "mesh_edit_edge" => (edit && self.mesh_edit.active, Some(self.mesh_edit.active && self.mesh_edit.mode == rustudio_core::editable_mesh::ElementMode::Edge)),
+            "mesh_edit_face" => (edit && self.mesh_edit.active, Some(self.mesh_edit.active && self.mesh_edit.mode == rustudio_core::editable_mesh::ElementMode::Face)),
+            "mesh_edit_clear_sel" => (edit && self.mesh_edit.active, None),
             "import_3d" => {
                 if self.builtin_tools.plugins_enabled {
                     let (en, ck) = self.builtin_button_state("AssetImporter", Some("Mesh Importer"), Some("Import"));
@@ -778,6 +783,27 @@ impl Editor {
                 }
             }
             "export_obj" => self.export_obj_dialog(),
+            "mesh_edit_toggle" => {
+                if self.mesh_edit.active {
+                    self.exit_mesh_edit_mode();
+                } else if let Err(e) = self.enter_mesh_edit_mode(None) {
+                    log::warn!("mesh_edit_toggle: {e}");
+                }
+            }
+            "mesh_edit_vertex" => {
+                self.mesh_edit.mode = rustudio_core::editable_mesh::ElementMode::Vertex;
+            }
+            "mesh_edit_edge" => {
+                self.mesh_edit.mode = rustudio_core::editable_mesh::ElementMode::Edge;
+            }
+            "mesh_edit_face" => {
+                self.mesh_edit.mode = rustudio_core::editable_mesh::ElementMode::Face;
+            }
+            "mesh_edit_clear_sel" => {
+                if let Some(m) = self.mesh_edit.mesh.as_mut() {
+                    m.clear_selection();
+                }
+            }
             "export_gltf" => self.export_gltf_dialog(),
             "export_selection_obj" => self.export_selection_obj(),
             "export_selection_glb" => self.export_selection_glb(),

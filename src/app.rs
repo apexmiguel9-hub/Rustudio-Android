@@ -251,6 +251,7 @@ pub struct Editor {
     pub output_view: crate::output_panel::OutputState,
     /// Dragging parts with the Select / Move tool (src/part_drag.rs).
     pub part_drag: Option<crate::part_drag::PartDrag>,
+    pub mesh_edit: crate::mesh_edit::MeshEditState,
     pub explorer: ExplorerState,
     pub props: PropertiesState,
     pub(crate) panel_cache: crate::panel_cache::Panels,
@@ -620,6 +621,7 @@ impl RustudioApp {
             marquee_centres: Default::default(),
             output_view: Default::default(),
             part_drag: None,
+            mesh_edit: Default::default(),
             explorer: ExplorerState::default(),
             props: PropertiesState::default(),
             panel_cache: Default::default(),
