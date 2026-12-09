@@ -133,3 +133,22 @@ Objetivo: convertir a **Rustudio** en un entorno todo-en-uno (crear juegos, UI, 
   - Exportación limpia a `.obj` / `.glb` y guardado nativo dentro del proyecto `.rbxl` / `.rbxm`.
 - **MCP:**
   - `mesh_mark_seam`, `mesh_uv_unwrap`, `mesh_uv_pack`, `mesh_export`.
+
+---
+
+## Registro de avances y bugs resueltos — Fase 1 (Edit Mode)
+
+### Integración inicial (commits `d217536`, `5244a66`)
+- **`crates/rustudio-core/src/editable_mesh.rs`:** núcleo `EditableMesh` en coordenadas locales (`vertices`, `faces`, `edges`), conversión desde primitivas (`Block`, `Wedge`, `CornerWedge`, `Cylinder`, `Sphere`) y `MeshData`, selección `Vertex`/`Edge`/`Face`, raycast (`ray_triangle`, `ray_segment_dist`), transformaciones (`translate_selection`, `scale_selection`, `rotate_selection`) y exportación OBJ (`to_obj_bytes`).
+- **`src/mesh_edit.rs`:** estado `MeshEditState`, conversión de `Part` primitiva a `MeshPart` (`convert_part_to_meshpart`), sincronización a `assets::generated` + `MeshId`/`Size`/`CFrame`, picking y overlays en viewport.
+- **`src/studio_ui.rs` & `src/studio_ribbon.rs`:** nueva pestaña **`Edit`** en el ribbon (`RibbonTab::Edit`) con botones `Edit Mode`, `Vertex`, `Edge`, `Face`, `Move`, `Scale`, `Rotate` y `Clear Sel` (incluyendo barra compacta y rails móviles).
+- **`src/studio_actions.rs` & `src/viewport.rs`:** acciones `mesh_edit_toggle`, `mesh_edit_vertex`, `mesh_edit_edge`, `mesh_edit_face`, `mesh_edit_clear_sel`, integración con `gizmo_frame()`, `start_drag()`, `update_drag()`, `finish_drag()`, `clicked_by()` y `draw_mesh_edit_overlay()`.
+- **`src/mcp/tools_extra.rs` & `src/mcp/exec_extra.rs`:** tools MCP `mesh_enter_edit_mode`, `mesh_exit_edit_mode`, `mesh_get_topology`, `mesh_select_elements` y `mesh_transform_selection`.
+
+### Bugs encontrados en pruebas (Moto G56 5G) y resueltos
+1. **Mover un vértice/arista/cara movía todo el bloque y Undo/Redo subía/bajaba el bloque (`15a32cd`, `e5a03b2`):**
+   - *Causa:* `update_mesh_edit_drag` llamaba `set_props` en cada frame sumando `center` al `CFrame` acumulado y creando decenas de entradas en el historial Undo; además `gizmo_frame()` hacía fallback al bloque entero sin selección y `start_part_drag` capturaba arrastres sobre el cuerpo.
+   - *Fix:* usar `set_prop_live` desde `drag_start_xf` durante el arrastre, grabar un único paso con `record_props` en `finish_mesh_edit_drag()`, desactivar `start_part_drag` en Edit Mode y ocultar gizmo si no hay sub-elementos seleccionados.
+2. **Wireframe desplazándose al arrastrar un vértice + diagonales al re-entrar a Edit Mode + overlay en Play:**
+   - *Causa:* `draw_mesh_edit_overlay` y `mesh_edit_gizmo_frame` usaban `sp.xf` (ya desplazado por `set_prop_live`) mientras `mesh.vertices` aún no se recentraba; además, al salir y volver a entrar a Edit Mode se re-parseaba el OBJ triangulado perdiendo los quads originales.
+   - *Fix:* usar `drag_start_xf.unwrap_or(sp.xf)` durante el drag para mantener fijo el wireframe, guardar snapshots en `history_meshes` por `MeshId` para conservar quads limpios al re-entrar o hacer Undo/Redo, y ocultar overlays/gizmos cuando `self.game.play.is_some()`.

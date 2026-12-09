@@ -1,6 +1,7 @@
 //! Mesh Edit Mode state, primitive-to-MeshPart conversion, viewport overlays,
 //! element picking, and gizmo-driven vertex/edge/face transformations.
 
+use std::collections::HashMap;
 use egui::{Color32, Pos2, Rect, Stroke};
 use glam::{Mat3, Quat, Vec3};
 use rbx_dom_weak::types::{CFrame, ContentId, Ref, Variant, Vector3};
@@ -19,6 +20,7 @@ pub struct MeshEditState {
     pub mesh: Option<EditableMesh>,
     pub rev: u64,
     pub last_synced_mesh_id: String,
+    pub history_meshes: HashMap<String, EditableMesh>,
     pub drag_start_verts: Option<Vec<Vec3>>,
     pub drag_start_xf: Option<Xform>,
     pub drag_start_pivot: Vec3,
@@ -113,16 +115,20 @@ impl Editor {
                 Some(Variant::String(s)) => s.clone(),
                 _ => String::new(),
             };
-            let parsed = if let Some(bytes) = rustudio_core::assets::generated(&mesh_id) {
-                rustudio_core::mesh::parse(&bytes).ok()
+            if let Some(cached) = self.mesh_edit.history_meshes.get(&mesh_id).cloned() {
+                (r, cached)
             } else {
-                None
-            };
-            let em = match parsed {
-                Some(md) => EditableMesh::from_mesh_data(&md, size),
-                None => EditableMesh::from_primitive(PrimitiveKind::Block, size),
-            };
-            (r, em)
+                let parsed = if let Some(bytes) = rustudio_core::assets::generated(&mesh_id) {
+                    rustudio_core::mesh::parse(&bytes).ok()
+                } else {
+                    None
+                };
+                let em = match parsed {
+                    Some(md) => EditableMesh::from_mesh_data(&md, size),
+                    None => EditableMesh::from_primitive(PrimitiveKind::Block, size),
+                };
+                (r, em)
+            }
         } else {
             let kind = primitive_kind_for(&self.game.doc, r).unwrap_or(PrimitiveKind::Block);
             let em = EditableMesh::from_primitive(kind, size);
@@ -208,7 +214,7 @@ impl Editor {
         rustudio_core::assets::register_generated(&id, bytes);
         self.mesh_edit.last_synced_mesh_id = id.clone();
 
-        let id_var = Variant::ContentId(ContentId::from(id));
+        let id_var = Variant::ContentId(ContentId::from(id.clone()));
         let size_var = Variant::Vector3(vec3_to_rbx(extents));
         let cf_var = base_xf
             .or_else(|| {
@@ -239,6 +245,7 @@ impl Editor {
                 edits.push((r, ustr("CFrame"), cfv));
                 mesh.recenter_by(center);
             }
+            self.mesh_edit.history_meshes.insert(id, mesh.clone());
             self.game.doc.set_props("Mesh Edit", edits, None);
         }
     }
@@ -261,6 +268,11 @@ impl Editor {
         if mesh_id == self.mesh_edit.last_synced_mesh_id {
             return;
         }
+        if let Some(cached) = self.mesh_edit.history_meshes.get(&mesh_id).cloned() {
+            self.mesh_edit.mesh = Some(cached);
+            self.mesh_edit.last_synced_mesh_id = mesh_id;
+            return;
+        }
         let size = match self.game.doc.prop(r, "Size") {
             Some(Variant::Vector3(v)) => Vec3::new(v.x, v.y, v.z),
             _ => Vec3::splat(4.0),
@@ -275,16 +287,17 @@ impl Editor {
 
     /// World-space gizmo frame `(origin, axes, half)` for the current Edit Mode selection.
     pub fn mesh_edit_gizmo_frame(&self) -> Option<(Vec3, Mat3, Vec3)> {
-        if !self.mesh_edit.active {
+        if !self.mesh_edit.active || self.game.play.is_some() {
             return None;
         }
         let r = self.mesh_edit.target?;
         let mesh = self.mesh_edit.mesh.as_ref()?;
         let local_center = mesh.selection_center()?;
         let p = self.game.scene.get(r)?;
-        let world_pos = p.xf.apply(local_center);
+        let xf = self.mesh_edit.drag_start_xf.unwrap_or(p.xf);
+        let world_pos = xf.apply(local_center);
         let axes = if self.game.local_space || self.tool == Tool::Scale {
-            p.xf.rot
+            xf.rot
         } else {
             Mat3::IDENTITY
         };
@@ -382,6 +395,11 @@ impl Editor {
         if let (Some(r), Some(mesh)) = (self.mesh_edit.target, self.mesh_edit.mesh.as_mut()) {
             let (_, center, _) = mesh.to_obj_bytes();
             mesh.recenter_by(center);
+            if !self.mesh_edit.last_synced_mesh_id.is_empty() {
+                self.mesh_edit
+                    .history_meshes
+                    .insert(self.mesh_edit.last_synced_mesh_id.clone(), mesh.clone());
+            }
             let mut changes = Vec::new();
             for (key, old_v) in [
                 ("MeshId", self.mesh_edit.drag_start_mesh_id.take()),
@@ -404,7 +422,7 @@ impl Editor {
 
     /// Draws wireframe edges, vertices, and selected faces for Edit Mode in the viewport.
     pub fn draw_mesh_edit_overlay(&self, rect: Rect, painter: &egui::Painter) {
-        if !self.mesh_edit.active {
+        if !self.mesh_edit.active || self.game.play.is_some() {
             return;
         }
         let Some(r) = self.mesh_edit.target else { return };
@@ -412,7 +430,7 @@ impl Editor {
         let Some(mesh) = self.mesh_edit.mesh.as_ref() else { return };
 
         let p = painter.with_clip_rect(rect);
-        let xf = sp.xf;
+        let xf = self.mesh_edit.drag_start_xf.unwrap_or(sp.xf);
         let proj = |local: Vec3| self.game.cam.project(rect, xf.apply(local));
 
         // 1. Highlight selected faces
