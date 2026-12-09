@@ -328,9 +328,9 @@ impl Editor {
         self.mesh_edit.drag_start_xf = Some(sp.xf);
         self.mesh_edit.drag_start_pivot = pivot;
         self.mesh_edit.drag_start_axis_local = (sp.xf.rot.transpose() * world_axis).normalize_or_zero();
-        self.mesh_edit.drag_start_mesh_id = self.game.doc.prop(r, "MeshId").cloned();
-        self.mesh_edit.drag_start_size = self.game.doc.prop(r, "Size").cloned();
-        self.mesh_edit.drag_start_cf_var = self.game.doc.prop(r, "CFrame").cloned();
+        self.mesh_edit.drag_start_mesh_id = self.game.doc.prop(r, "MeshId");
+        self.mesh_edit.drag_start_size = self.game.doc.prop(r, "Size");
+        self.mesh_edit.drag_start_cf_var = self.game.doc.prop(r, "CFrame");
         true
     }
 
@@ -388,7 +388,7 @@ impl Editor {
                 ("Size", self.mesh_edit.drag_start_size.take()),
                 ("CFrame", self.mesh_edit.drag_start_cf_var.take()),
             ] {
-                if let Some(new_v) = self.game.doc.prop(r, key).cloned() {
+                if let Some(new_v) = self.game.doc.prop(r, key) {
                     if old_v.as_ref() != Some(&new_v) {
                         changes.push((r, ustr(key), old_v, new_v));
                     }
