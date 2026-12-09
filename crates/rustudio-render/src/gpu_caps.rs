@@ -78,8 +78,7 @@ impl GpuCaps {
                         | wgpu::TextureFormatFeatureFlags::BLENDABLE,
                 )
         };
-        let force_no_float_rt = std::env::var("RUSTUDIO_HDR_FLOAT_RT").ok().as_deref() == Some("0");
-        let pvr = is_powervr_gl(&device.adapter_info()) || force_no_float_rt;
+        let pvr = is_powervr_gl(&device.adapter_info());
         caps.hdr_float_rt = !pvr && float_rt_ok(wgpu::TextureFormat::Rgba16Float);
         caps.r16_float_rt = !pvr
             && float_rt_ok(wgpu::TextureFormat::R16Float)
@@ -92,8 +91,7 @@ impl GpuCaps {
     /// adapter-specific format feature.
     pub fn of_device(device: &wgpu::Device) -> Self {
         let info = device.adapter_info();
-        let force_no_float_rt = std::env::var("RUSTUDIO_HDR_FLOAT_RT").ok().as_deref() == Some("0");
-        let pvr = is_powervr_gl(&info) || force_no_float_rt;
+        let pvr = is_powervr_gl(&info);
         let limits = device.limits();
         let mut downlevel = wgpu::DownlevelFlags::compliant();
         downlevel.set(wgpu::DownlevelFlags::COMPUTE_SHADERS, limits.max_compute_workgroups_per_dimension > 0);
@@ -120,9 +118,6 @@ impl GpuCaps {
     /// OpenGL also numbers texture units across every group of a pipeline
     /// layout, whatever the stage, with 16 in all.
     pub fn reduced_bindings(&self) -> bool {
-        if std::env::var("RUSTUDIO_REDUCED").ok().as_deref() == Some("1") {
-            return true;
-        }
         self.backend == wgpu::Backend::Gl || self.limits.max_sampled_textures_per_shader_stage < FULL_SAMPLED_TEXTURES
     }
 
@@ -142,9 +137,6 @@ impl GpuCaps {
     /// drivers like PowerVR GE8320, fragment SSBOs are often buggy or slow,
     /// so prefer the 64-light uniform path on OpenGL backends).
     pub fn storage_lights(&self) -> bool {
-        if std::env::var("RUSTUDIO_REDUCED").ok().as_deref() == Some("1") {
-            return false;
-        }
         self.backend != wgpu::Backend::Gl && self.limits.max_storage_buffers_per_shader_stage > 0
     }
 
@@ -156,9 +148,6 @@ impl GpuCaps {
 
     /// True when vertex shaders can safely bind `needed` read-only storage buffers.
     pub fn vertex_storage_buffers(&self, needed: u32) -> bool {
-        if std::env::var("RUSTUDIO_REDUCED").ok().as_deref() == Some("1") {
-            return false;
-        }
         self.backend != wgpu::Backend::Gl
             && self.downlevel.contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
             && self.limits.max_storage_buffers_per_shader_stage >= needed
