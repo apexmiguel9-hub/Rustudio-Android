@@ -18,10 +18,14 @@ pub struct MeshEditState {
     pub mode: ElementMode,
     pub mesh: Option<EditableMesh>,
     pub rev: u64,
+    pub last_synced_mesh_id: String,
     pub drag_start_verts: Option<Vec<Vec3>>,
     pub drag_start_xf: Option<Xform>,
     pub drag_start_pivot: Vec3,
     pub drag_start_axis_local: Vec3,
+    pub drag_start_mesh_id: Option<Variant>,
+    pub drag_start_size: Option<Variant>,
+    pub drag_start_cf_var: Option<Variant>,
 }
 
 impl MeshEditState {
@@ -29,8 +33,12 @@ impl MeshEditState {
         self.active = false;
         self.target = None;
         self.mesh = None;
+        self.last_synced_mesh_id.clear();
         self.drag_start_verts = None;
         self.drag_start_xf = None;
+        self.drag_start_mesh_id = None;
+        self.drag_start_size = None;
+        self.drag_start_cf_var = None;
     }
 }
 
@@ -181,6 +189,10 @@ impl Editor {
     /// Exports the active `EditableMesh` to OBJ, registers it in `assets::generated`,
     /// and updates the host `MeshPart`'s `MeshId`, `Size`, and `CFrame`.
     pub fn sync_mesh_edit_to_doc(&mut self) {
+        self.sync_mesh_edit_inner(None, false);
+    }
+
+    fn sync_mesh_edit_inner(&mut self, base_xf: Option<Xform>, live_only: bool) {
         let Some(r) = self.mesh_edit.target else { return };
         if !self.game.doc.exists(r) {
             self.mesh_edit.reset();
@@ -194,20 +206,71 @@ impl Editor {
         self.mesh_edit.rev += 1;
         let id = format!("rbxtemp://rustudio/editmesh/{:?}_{}.obj", r, self.mesh_edit.rev);
         rustudio_core::assets::register_generated(&id, bytes);
+        self.mesh_edit.last_synced_mesh_id = id.clone();
 
-        let mut edits = vec![
-            (r, ustr("MeshId"), Variant::ContentId(ContentId::from(id))),
-            (r, ustr("Size"), Variant::Vector3(vec3_to_rbx(extents))),
-        ];
-        if center.length_squared() > 1e-8 {
-            if let Some(Variant::CFrame(cf)) = self.game.doc.prop(r, "CFrame") {
-                let mut xf = Xform::from_cframe(&cf);
+        let id_var = Variant::ContentId(ContentId::from(id));
+        let size_var = Variant::Vector3(vec3_to_rbx(extents));
+        let cf_var = base_xf
+            .or_else(|| {
+                if let Some(Variant::CFrame(cf)) = self.game.doc.prop(r, "CFrame") {
+                    Some(Xform::from_cframe(&cf))
+                } else {
+                    None
+                }
+            })
+            .filter(|_| center.length_squared() > 1e-8 || base_xf.is_some())
+            .map(|mut xf| {
                 xf.pos += xf.rot * center;
-                edits.push((r, ustr("CFrame"), Variant::CFrame(xform_to_cframe(&xf))));
+                Variant::CFrame(xform_to_cframe(&xf))
+            });
+
+        if live_only {
+            self.game.doc.set_prop_live(r, ustr("MeshId"), id_var);
+            self.game.doc.set_prop_live(r, ustr("Size"), size_var);
+            if let Some(cfv) = cf_var {
+                self.game.doc.set_prop_live(r, ustr("CFrame"), cfv);
+            }
+        } else {
+            let mut edits = vec![
+                (r, ustr("MeshId"), id_var),
+                (r, ustr("Size"), size_var),
+            ];
+            if let Some(cfv) = cf_var {
+                edits.push((r, ustr("CFrame"), cfv));
                 mesh.recenter_by(center);
             }
+            self.game.doc.set_props("Mesh Edit", edits, None);
         }
-        self.game.doc.set_props("Mesh Edit", edits, None);
+    }
+
+    /// Reloads `EditableMesh` if Undo/Redo changed the host `MeshPart`'s `MeshId`.
+    pub fn refresh_mesh_edit_from_doc(&mut self) {
+        if !self.mesh_edit.active || self.mesh_edit.drag_start_verts.is_some() {
+            return;
+        }
+        let Some(r) = self.mesh_edit.target else { return };
+        if !self.game.doc.exists(r) {
+            self.mesh_edit.reset();
+            return;
+        }
+        let mesh_id = match self.game.doc.prop(r, "MeshId") {
+            Some(Variant::ContentId(c)) => c.as_str().to_string(),
+            Some(Variant::String(s)) => s.clone(),
+            _ => return,
+        };
+        if mesh_id == self.mesh_edit.last_synced_mesh_id {
+            return;
+        }
+        let size = match self.game.doc.prop(r, "Size") {
+            Some(Variant::Vector3(v)) => Vec3::new(v.x, v.y, v.z),
+            _ => Vec3::splat(4.0),
+        };
+        if let Some(bytes) = rustudio_core::assets::generated(&mesh_id) {
+            if let Ok(md) = rustudio_core::mesh::parse(&bytes) {
+                self.mesh_edit.mesh = Some(EditableMesh::from_mesh_data(&md, size));
+                self.mesh_edit.last_synced_mesh_id = mesh_id;
+            }
+        }
     }
 
     /// World-space gizmo frame `(origin, axes, half)` for the current Edit Mode selection.
@@ -252,7 +315,7 @@ impl Editor {
         true
     }
 
-    /// Snapshots vertices when starting a gizmo drag in Edit Mode.
+    /// Snapshots vertices and doc properties when starting a gizmo drag in Edit Mode.
     pub fn begin_mesh_edit_drag(&mut self, world_axis: Vec3) -> bool {
         if !self.mesh_edit.active {
             return false;
@@ -265,10 +328,13 @@ impl Editor {
         self.mesh_edit.drag_start_xf = Some(sp.xf);
         self.mesh_edit.drag_start_pivot = pivot;
         self.mesh_edit.drag_start_axis_local = (sp.xf.rot.transpose() * world_axis).normalize_or_zero();
+        self.mesh_edit.drag_start_mesh_id = self.game.doc.prop(r, "MeshId").cloned();
+        self.mesh_edit.drag_start_size = self.game.doc.prop(r, "Size").cloned();
+        self.mesh_edit.drag_start_cf_var = self.game.doc.prop(r, "CFrame").cloned();
         true
     }
 
-    /// Updates vertex positions from the active gizmo drag and syncs to the MeshPart.
+    /// Updates vertex positions from the active gizmo drag and syncs live (without undo spam).
     pub fn update_mesh_edit_drag(&mut self, tool: Tool, axis: usize, sign: f32, amount: f32, uniform: bool) -> bool {
         if !self.mesh_edit.active {
             return false;
@@ -276,6 +342,7 @@ impl Editor {
         let Some(start_verts) = self.mesh_edit.drag_start_verts.clone() else {
             return false;
         };
+        let base_xf = self.mesh_edit.drag_start_xf;
         let pivot = self.mesh_edit.drag_start_pivot;
         let axis_local = self.mesh_edit.drag_start_axis_local;
         {
@@ -307,11 +374,30 @@ impl Editor {
                 _ => return false,
             }
         }
-        self.sync_mesh_edit_to_doc();
+        self.sync_mesh_edit_inner(base_xf, true);
         true
     }
 
     pub fn finish_mesh_edit_drag(&mut self) {
+        if let (Some(r), Some(mesh)) = (self.mesh_edit.target, self.mesh_edit.mesh.as_mut()) {
+            let (_, center, _) = mesh.to_obj_bytes();
+            mesh.recenter_by(center);
+            let mut changes = Vec::new();
+            for (key, old_v) in [
+                ("MeshId", self.mesh_edit.drag_start_mesh_id.take()),
+                ("Size", self.mesh_edit.drag_start_size.take()),
+                ("CFrame", self.mesh_edit.drag_start_cf_var.take()),
+            ] {
+                if let Some(new_v) = self.game.doc.prop(r, key).cloned() {
+                    if old_v.as_ref() != Some(&new_v) {
+                        changes.push((r, ustr(key), old_v, new_v));
+                    }
+                }
+            }
+            if !changes.is_empty() {
+                self.game.doc.record_props("Mesh Edit", changes);
+            }
+        }
         self.mesh_edit.drag_start_verts = None;
         self.mesh_edit.drag_start_xf = None;
     }

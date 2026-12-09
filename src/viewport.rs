@@ -634,8 +634,8 @@ impl Editor {
     }
 
     fn gizmo_frame(&self) -> Option<(Vec3, Mat3, Vec3)> {
-        if let Some(f) = self.mesh_edit_gizmo_frame() {
-            return Some(f);
+        if self.mesh_edit.active {
+            return self.mesh_edit_gizmo_frame();
         }
         let parts = self.selected_parts();
         if parts.is_empty() {
@@ -2265,6 +2265,8 @@ impl Editor {
                         self.select(vec![r]);
                         self.on_viewport_select_rig_part(r);
                     }
+                } else if self.mesh_edit.active {
+                    // In Mesh Edit Mode, do not drag the whole host Part on body press.
                 } else if matches!(self.tool, Tool::Select | Tool::Move | Tool::Scale | Tool::Rotate | Tool::Transform)
                     && self.start_part_drag(rect, p, ctrl || shift)
                 {
@@ -2411,6 +2413,7 @@ impl Editor {
             }
         }
         if !self.clean_view {
+            self.refresh_mesh_edit_from_doc();
             self.draw_mesh_edit_overlay(rect, &painter);
         }
         if !self.clean_view
