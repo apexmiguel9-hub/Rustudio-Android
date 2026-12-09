@@ -5,7 +5,7 @@ use egui::{Color32, Pos2, Rect, Stroke};
 use glam::{Mat3, Quat, Vec3};
 use rbx_dom_weak::types::{CFrame, ContentId, Ref, Variant, Vector3};
 use rbx_dom_weak::InstanceBuilder;
-use rustudio_core::doc::ustr;
+use rbx_dom_weak::ustr;
 use rustudio_core::editable_mesh::{EditableMesh, ElementMode, PrimitiveKind};
 use rustudio_core::math::Xform;
 
@@ -172,9 +172,9 @@ impl Editor {
             .map(|i| i.children().to_vec())
             .unwrap_or_default();
         for ch in children {
-            let _ = self.game.doc.reparent(ch, new_ref);
+            let _ = self.game.doc.reparent(&[ch], new_ref);
         }
-        let _ = self.game.doc.delete(&[r]);
+        let _ = self.game.doc.remove(&[r]);
         Ok(new_ref)
     }
 

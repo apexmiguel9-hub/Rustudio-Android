@@ -581,6 +581,7 @@ pub fn tab_rect_key(t: RibbonTab) -> &'static str {
         RibbonTab::Ui => "tab.UI",
         RibbonTab::Script => "tab.Script",
         RibbonTab::Plugins => "tab.Plugins",
+        RibbonTab::Edit => "tab.Edit",
     }
 }
 
