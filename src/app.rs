@@ -30,6 +30,7 @@ pub enum Tool {
     Move,
     Scale,
     Rotate,
+    Extrude,
 }
 
 impl Tool {
@@ -45,6 +46,7 @@ impl Tool {
             Tool::Move => "Move",
             Tool::Scale => "Scale",
             Tool::Rotate => "Rotate",
+            Tool::Extrude => "Extrude",
         }
     }
 }

@@ -79,6 +79,7 @@ impl Editor {
             "mesh_edit_edge" => (edit && self.mesh_edit.active, Some(self.mesh_edit.active && self.mesh_edit.mode == rustudio_core::editable_mesh::ElementMode::Edge)),
             "mesh_edit_face" => (edit && self.mesh_edit.active, Some(self.mesh_edit.active && self.mesh_edit.mode == rustudio_core::editable_mesh::ElementMode::Face)),
             "mesh_edit_clear_sel" => (edit && self.mesh_edit.active, None),
+            "mesh_edit_extrude" => (edit && self.mesh_edit.active, None),
             "import_3d" => {
                 if self.builtin_tools.plugins_enabled {
                     let (en, ck) = self.builtin_button_state("AssetImporter", Some("Mesh Importer"), Some("Import"));
@@ -802,6 +803,11 @@ impl Editor {
             "mesh_edit_clear_sel" => {
                 if let Some(m) = self.mesh_edit.mesh.as_mut() {
                     m.clear_selection();
+                }
+            }
+            "mesh_edit_extrude" => {
+                if let Err(e) = self.mesh_edit_extrude(0, 0.5) {
+                    log::warn!("mesh_edit_extrude: {e}");
                 }
             }
             "export_gltf" => self.export_gltf_dialog(),

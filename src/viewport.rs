@@ -732,7 +732,7 @@ impl Editor {
         for axis in 0..3 {
             let dir = axes.col(axis);
             match tool {
-                Tool::Move | Tool::Scale => {
+                Tool::Move | Tool::Scale | Tool::Extrude => {
                     // Project selection AABB corners along `dir` relative to `origin` so each
                     // side gets its own extent. If an offset Model pivot lies outside the AABB
                     // on this axis, keep both Move arrows attached around the pivot dot instead
@@ -765,7 +765,7 @@ impl Editor {
                     for sign in [1.0f32, -1.0] {
                         let ext = if sign > 0.0 { pos_ext } else { neg_ext };
                         let base = origin + dir * sign * (ext + 6.0 * wpp);
-                        let len = if tool == Tool::Move {
+                        let len = if tool == Tool::Move || tool == Tool::Extrude {
                             mech::GIZMO_ARROW_PX * 0.55
                         } else {
                             24.0
@@ -938,6 +938,13 @@ impl Editor {
             axes.col(handle.axis.min(2)).normalize_or(Vec3::Z)
         };
         if self.mesh_edit.active {
+            if handle.tool == Tool::Extrude {
+                // Create extrude geometry (duplicated verts/faces) before snapshotting,
+                // so the drag can translate the newly created vertices along the axis.
+                let axis = handle.axis.min(2);
+                let depth = 0.05 * handle.sign;
+                let _ = self.mesh_edit_extrude(axis, depth);
+            }
             let _ = self.begin_mesh_edit_drag(world_axis);
         }
         let dir = world_axis * handle.sign;
@@ -1011,7 +1018,7 @@ impl Editor {
         let ray = self.game.cam.ray(rect, p);
         // The wanted amount (studs or degrees), snapped.
         let wanted = match h.tool {
-            Tool::Move | Tool::Scale => {
+            Tool::Move | Tool::Scale | Tool::Extrude => {
                 let Some(t) = ray.closest_on_line(drag.origin, dir) else {
                     return;
                 };
@@ -1171,6 +1178,7 @@ impl Editor {
             Tool::Move => "Move",
             Tool::Scale => "Resize",
             Tool::Rotate => "Rotate",
+            Tool::Extrude => "Extrude",
             Tool::Select | Tool::None | Tool::Transform => "Edit",
         };
         changes.extend(crate::part_drag::pivot_changes(&self.game.doc, drag.undo_pivots.as_ref().unwrap_or(&drag.pivots)));
@@ -2438,15 +2446,19 @@ impl Editor {
                 AXIS_COLORS[h.axis.min(2)]
             };
             match h.tool {
-                Tool::Move => {
-                    painter.line_segment([pts[0], pts[1]], Stroke::new(3.0, c));
+                Tool::Move | Tool::Extrude => {
+                    painter.line_segment([pts[0], pts[1]], Stroke::new(3.5, c));
                     let d = (pts[1] - pts[0]).normalized();
                     let n = Vec2::new(-d.y, d.x);
+                    // Extrude arrow head: slightly larger with a central dot
                     painter.add(egui::Shape::convex_polygon(
-                        vec![pts[1] + d * 12.0, pts[1] + n * 6.0, pts[1] - n * 6.0],
+                        vec![pts[1] + d * 14.0, pts[1] + n * 7.0, pts[1] - n * 7.0],
                         c,
                         Stroke::NONE,
                     ));
+                    if h.tool == Tool::Extrude {
+                        painter.circle_filled(pts[1], 4.0, c);
+                    }
                 }
                 Tool::Scale => {
                     painter.line_segment([pts[0], pts[1]], Stroke::new(2.0, c));
@@ -3337,7 +3349,7 @@ fn gizmo_updates(drag: &GizmoDrag, dir: Vec3, d: f32, symmetric: bool, uniform: 
                 updates.push((*r, nx, *size));
             }
         }
-        Tool::Select | Tool::None | Tool::Transform => {}
+        Tool::Select | Tool::None | Tool::Transform | Tool::Extrude => {}
     }
     updates
 }

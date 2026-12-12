@@ -95,6 +95,7 @@ fn tool_key(t: Tool) -> &'static str {
         Tool::Move => "tool.move",
         Tool::Scale => "tool.scale",
         Tool::Rotate => "tool.rotate",
+        Tool::Extrude => "tool.extrude",
     }
 }
 
@@ -724,6 +725,7 @@ impl Editor {
                                 top_act(ui, ed, "line", "Edge Mode", "mesh_edit_edge");
                                 top_act(ui, ed, "polygon", "Face Mode", "mesh_edit_face");
                                 top_act(ui, ed, "x", "Clear Selection", "mesh_edit_clear_sel");
+                                top_act(ui, ed, "box-model", "Extrude", "mesh_edit_extrude");
                             }
                         }
 
@@ -1104,10 +1106,11 @@ impl Editor {
                     self.rb(ui, "rotate-clockwise-2", "Rotate", "tool_rotate", self.tool == Tool::Rotate, a);
                     divider(ui);
                     self.rb(ui, "x", "Clear Sel", "mesh_edit_clear_sel", false, a);
+                    self.rb(ui, "box-model", "Extrude", "mesh_edit_extrude", false, a);
                 }
             }
-        });
-        });
+        })
+    });
         self.ribbon_color_popup(&ctx);
         if let Some(a) = act {
             self.ui_action(&ctx, &a);
@@ -2525,6 +2528,7 @@ impl Editor {
                                             ed.rail_action(ui, "line", "Edge", "mesh_edit_edge", ed.mesh_edit.active && m == ElementMode::Edge, a);
                                             ed.rail_action(ui, "polygon", "Face", "mesh_edit_face", ed.mesh_edit.active && m == ElementMode::Face, a);
                                             ed.rail_action(ui, "x", "Clear Sel", "mesh_edit_clear_sel", false, a);
+                                            ed.rail_action(ui, "box-model", "Extrude", "mesh_edit_extrude", false, a);
                                         }
                                 }
                             });

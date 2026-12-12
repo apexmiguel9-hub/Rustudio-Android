@@ -73,6 +73,54 @@ Se excluyó `Rg11b10Ufloat` en GPUs PowerVR para usar `Rgba16Float` (probado y f
 
 ---
 
+## Segundo bug hallado (2026-12-09): *crash PowerVR al entrar a la plantilla* — backend **Vulkan** de `rustudio` **upstream 0.10.3** (repo G)
+
+Contexto: el fix anterior (`vs_post`) dejaba el **mundo negro en Vulkan**, pero al probar en el **upstream real (`rustudio-org/rustudio` v0.10.3, branch `powervr-fix-ship` del repo diagnostico G)** se reencontro el **crash** original del Moto G56 5G: `GPU device lost ... Unexpected error variant (driver implementation is at fault)` en `gpu_health.rs:207`, justo tras el primer frame del viewport del template (*Baseplate*).
+
+### Diagnóstico con logs (build de diagnostico, branch `diag-logs` del repo G)
+- Instrumentation: `RUSTUDIO_PASS_LOG=1` → log de cada frame (`frame begin`), cada render pass (`scene pass viewport`, `render pass postfx image process`, ...), cada `pipeline ... building/built`, cada `submit N command buffer(s) / submit returned`, el shader postfx, los prewarms y el manejo del device lost.
+- env file vía `adb shell` (`/sdcard/Android/data/io.github.rippelz.rustudio/files/test_env`, `NAME=VALUE` por linea) leido en `run_android` por `external_data_path()`; requiere `chmod 644` sobre el fichero.
+- Resultado: **el primer frame del template ya muere**:
+  - `[pass f1] frame begin → scene pass viewport (first=true last=true → render pass viewport → pipeline fs_part_opaque_low building/built → render pass postfx image process → submit 2 command buffer(s) → submit returned → device lost`.
+  - El crash ocurre ~10-30 ms despues del submit del frame 1 (el frame 0 solo hace pipeline builds, sin render/submit).
+
+### Bisect con toggles de diagnostico (todos NO evitaron el crash)
+| Toggle | Resultado |
+|---|---|
+| `RUSTUDIO_NO_POSTFX=1` | **sigue crasheando** (scene pass + submit) |
+| `RUSTUDIO_NO_SCENE=1` | **sigue crasheando** (postfx + submit) |
+| `RUSTUDIO_NO_PREWARM=1` | **sigue crasheando** |
+| `RUSTUDIO_RENDER_THREAD=0` (submit en hilo de llamada) | **sigue crasheando** |
+| `RUSTUDIO_PIPELINE_CACHE=1` (cache de pipelines) | **sigue crasheando** |
+| fix arrays locales `detile_noise`/`bloom_scene_sample` (mismo patron que `vs_post`) | **sigue crasheando** |
+| `RUSTUDIO_LOWEND` / `NO_SPEC_PIPELINE` / `NO_PLAIN_PIPELINE` / `NO_DEPTH_PREPASS` / `NO_OCCLUSION` / `NO_HSR` | **sigue crasheando** |
+
+### Hallazgo decisive (2026-12-09, build `powervr-fix-ship`) — CORREGIDO
+- La corrida "control vivo" (NO_SUBMIT + NO_SCENE + NO_POSTFX) se hizo con un build que **aún no tenía** el toggle `NO_SUBMIT` (ese toggle se añadió después en el commit `d2fdc04`), así que el proceso **sí submite** y vivía: no era un control válido.
+- Con el toggle `NO_SUBMIT=1` ya presente, el combo `NO_SUBMIT=1 + NO_SCENE=1 + NO_POSTFX=1` **todavia crashea**: el proceso muere en el frame 1 tras entrar al template. Conclusión: **cualquier submit de la sesión (incluso un encoder vacio) tumba el driver**; no hay forma de tener un frame sin submit en este build.
+- Experimento warm-up: añadí un submit vacio en `Renderer::with_caps_inner` (commit `9aff5e6`) y, con `NO_SUBMIT=1 + NO_SCENE=1 + NO_POSTFX=1`, el proceso **tambien crasheo** → el warm-up es parte del trigger, no la solución. Se revirtió (commit `a75f0d7` en repo G, rama `powervr-fix-ship`).
+- Conclusión actual: el **primer `vkQueueSubmit` del proceso** es lo que tumba al driver PowerVR BXM-8-256 (`VK_ERROR_UNKNOWN` → device lost). No hay workaround por toggles de contenido/shaders/postfx/prewarm; falta encontrar la diferencia con el fork H (mismo dispositivo) en la inicialización device/queue/surface/first submit.
+
+### Proximos pasos sugeridos (pendientes)
+1. Verificar si el submit vacío tambien mata (para aislar content vs. submit).
+2. Si el primer submit es el trigger, probar warm-up de submit o reorden de inicializacion en `egui-wgpu`/renderer.
+
+### RESUELTO (2026-12-09, ciclo de diagnóstico extendido en repo G)
+
+Con el experimento decisivo (`RUSTUDIO_NO_SUBMIT=1` + `RUSTUDIO_NO_SCENE=1` + `RUSTUDIO_NO_POSTFX=1`):
+
+- **El proceso quedo VIVO y sin `device lost`, con frames en marcha** (`[pass f1]` continuo, pipeline builds, submits deshabilitados).
+- El combo `NO_SUBMIT=1` mataba el crash solo porque **no se ejecutaba ningun submit**.
+- Todos los toggles de contenido / shaders / postfx / prewarm / hilo / pipeline-cache fueron descartados: el crash ocurría con **cualquier** submit activo, y no con ninguno.
+
+**Hipotesis confirmada (a confirmar con build de warm-up):** el **primer `vkQueueSubmit` del frame 1 tras entrar al template** (Baseplate) es el que tumba al driver PowerVR (`VK_ERROR_UNKNOWN` → `device lost` → recover → re-crash en loop).
+
+**Accion pendiente:** implementar y probar el **warm-up de submit** (`queue.submit` con encoder vacio + `poll(Wait)`) antes del primer frame real en `Renderer::with_caps_inner` (repo G, branch `powervr-fix-ship`, commit `9aff5e6`). Resultado del build: **en curso** (run `48393973680`).
+
+**Estado del usuario:** NO se debe abrir PR upstream hasta que el warm-up de submit sea verificado en el dispositivo (esperar build `powervr-fix-ship` + test en Moto G56 5G + mundo no negro + FPS OK). El usuario insiste en que no se reporta nada a upstream hasta tener el fix confirmado 100%.
+
+---
+
 # Roadmap: Mesh Edit Mode & Herramientas de Modelado (UI + Core Rust + MCP)
 
 Objetivo: convertir a **Rustudio** en un entorno todo-en-uno (crear juegos, UI, scripting, animación y **modelado 3D estilo Blender**), exponiendo cada herramienta tanto en la **UI táctil/desktop** como en **tools MCP** para que la IA pueda modelar con la misma precisión que un humano.

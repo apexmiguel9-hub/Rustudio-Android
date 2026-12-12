@@ -352,6 +352,34 @@ impl Editor {
                     "revision": self.mesh_edit.rev,
                 })).into())
             }
+            "mesh_extrude" => {
+                self.mcp_writable_extra()?;
+                if !self.mesh_edit.active {
+                    return Err("Not in Mesh Edit Mode (call mesh_enter_edit_mode first)".into());
+                }
+                let mode = self.mesh_edit.mode;
+                let depth = a.get("depth").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
+                let individual = flag(a, "individual", false);
+                let dir = vec3_arg(a, "dir").map(Vec3::from).unwrap_or(Vec3::Z);
+
+                let (nv, nf, vcount, fcount) = {
+                    let m = self.mesh_edit.mesh.as_mut().ok_or("No active EditableMesh")?;
+                    let (nv, nf) = m.extrude_selection(mode, dir, depth, individual);
+                    (nv, nf, m.vertices.len(), m.faces.len())
+                };
+
+                self.sync_mesh_edit_to_doc();
+
+                Ok(ToolResult::json(&json!({
+                    "active": true,
+                    "mode": self.mesh_edit.mode.label(),
+                    "new_vertices": nv,
+                    "new_faces": nf,
+                    "vertex_count": vcount,
+                    "face_count": fcount,
+                    "revision": self.mesh_edit.rev,
+                })).into())
+            }
 
             // ---- RuANIMATOR Suite ----
             "anim_list_rigs" => Ok(ToolResult::json(&self.mcp_anim_list_rigs()).into()),

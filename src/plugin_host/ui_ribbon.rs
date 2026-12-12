@@ -1348,6 +1348,7 @@ pub fn ribbon_tool_name(t: Tool) -> &'static str {
         Tool::Rotate => "Rotate",
         Tool::Transform => "Transform",
         Tool::None => "None",
+        Tool::Extrude => "Extrude",
     }
 }
 

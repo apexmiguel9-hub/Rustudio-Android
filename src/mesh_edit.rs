@@ -362,7 +362,7 @@ impl Editor {
             let Some(mesh) = self.mesh_edit.mesh.as_mut() else { return false };
             mesh.vertices = start_verts;
             match tool {
-                Tool::Move => {
+                Tool::Move | Tool::Extrude => {
                     mesh.translate_selection(axis_local * (amount * sign));
                 }
                 Tool::Rotate => {
@@ -418,6 +418,55 @@ impl Editor {
         }
         self.mesh_edit.drag_start_verts = None;
         self.mesh_edit.drag_start_xf = None;
+    }
+
+    /// Extrude the current selection along a gizmo axis direction.
+    ///
+    /// `axis`: 0=X, 1=Y, 2=Z, 3=Normal (face normal per face when mode==Face).
+    /// `depth`: extrusion distance in studs (local space).
+    ///
+    /// Returns `(new_vertices, new_faces)`.
+    pub fn mesh_edit_extrude(&mut self, axis: usize, depth: f32) -> Result<(usize, usize), String> {
+        if !self.mesh_edit.active {
+            return Err("Not in Mesh Edit Mode".into());
+        }
+        let Some(r) = self.mesh_edit.target else {
+            return Err("No active mesh target".into());
+        };
+        let Some(sp) = self.game.scene.get(r) else {
+            return Err("Target part not in scene".into());
+        };
+        let mode = self.mesh_edit.mode;
+
+        // Normal-axis extrude is only meaningful in Face mode (per-face normals).
+        let individual = axis == 3;
+        if individual && mode != ElementMode::Face {
+            return Err("Normal extrude is only available in Face mode".into());
+        }
+
+        // Compute local extrusion direction from the gizmo axis.
+        // For axis==3 we pass a dummy non-zero direction; it is ignored because
+        // extrude_selection uses each face's own normal when individual=true.
+        let local_dir = if axis == 3 {
+            Vec3::Z
+        } else {
+            let world_dir = match axis {
+                0 => Vec3::X,
+                1 => Vec3::Y,
+                2 => Vec3::Z,
+                _ => return Err(format!("Invalid extrude axis: {axis}")),
+            };
+            // Transform world axis into part-local space.
+            sp.xf.rot.transpose() * world_dir
+        };
+
+        let m = self.mesh_edit.mesh.as_mut().ok_or("No active EditableMesh")?;
+        let (nv, nf) = m.extrude_selection(mode, local_dir, depth, individual);
+
+        // Sync to MeshPart so it shows in viewport.
+        self.sync_mesh_edit_to_doc();
+
+        Ok((nv, nf))
     }
 
     /// Draws wireframe edges, vertices, and selected faces for Edit Mode in the viewport.

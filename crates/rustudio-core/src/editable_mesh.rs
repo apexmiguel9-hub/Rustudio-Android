@@ -469,6 +469,210 @@ impl EditableMesh {
             *v -= center;
         }
     }
+
+    /// Extrude selected elements (vertex / edge / face) along `dir` by `depth`.
+    ///
+    /// - Face mode (individual=true): each selected face extruded along its own normal.
+    /// - Face mode (individual=false): whole selection extruded along shared `dir` (region).
+    /// - Edge mode: creates a quad between each selected edge and its offset copy.
+    /// - Vertex mode: duplicates selected vertices along `dir` (no faces yet; user can bridge later).
+    ///
+    /// Returns `(new_vertex_count, new_face_count)`.
+    pub fn extrude_selection(
+        &mut self,
+        mode: ElementMode,
+        dir: Vec3,
+        depth: f32,
+        individual: bool,
+    ) -> (usize, usize) {
+        let delta = dir.normalize_or_zero() * depth;
+
+        let affected: Vec<usize> = self.selected_vertex_indices();
+        if affected.is_empty() {
+            return (0, 0);
+        }
+
+        // ---- Pass 1: collect every original vertex that must be duplicated,
+        //          with its final displaced position. dup_map stores the index
+        //          into `to_dup` (0-based), NOT the final vertex index. -------
+        let mut to_dup: Vec<(usize, Vec3)> = Vec::new();
+        let mut dup_map: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+
+        let ensure_dup = |v: usize,
+                          pos: Vec3,
+                          map: &mut std::collections::HashMap<usize, usize>,
+                          list: &mut Vec<(usize, Vec3)>|
+         -> usize {
+            if let Some(&i) = map.get(&v) {
+                return i;
+            }
+            let i = list.len();
+            map.insert(v, i);
+            list.push((v, pos));
+            i
+        };
+
+        // Store faces as (original_indices, dup_relative_indices) pairs so we
+        // can build final faces once we know `base` (after extending vertices).
+        struct FaceBuild {
+            orig: Vec<usize>,
+            dup: Vec<usize>, // indices into to_dup, aligned 1:1 with `orig`
+        }
+        let mut face_builds: Vec<FaceBuild> = Vec::new();
+
+        match mode {
+            ElementMode::Face => {
+                if individual {
+                    // Each selected face extruded along its own normal.
+                    for &fi in &self.selected_faces {
+                        let Some(face) = self.faces.get(fi) else { continue };
+                        if face.len() < 3 {
+                            continue;
+                        }
+
+                        let n = face_normal(self, face);
+                        let face_delta = n * depth;
+
+                        let mut orig: Vec<usize> = Vec::with_capacity(face.len());
+                        let mut dup: Vec<usize> = Vec::with_capacity(face.len());
+                        for &v in face {
+                            let new_pos = self.vertices[v] + face_delta;
+                            let di = ensure_dup(v, new_pos, &mut dup_map, &mut to_dup);
+                            orig.push(v);
+                            dup.push(di);
+                        }
+
+                        // Cap face (all duplicated).
+                        face_builds.push(FaceBuild {
+                            orig: dup.clone(),
+                            dup: vec![],
+                        });
+
+                        // Side walls: quad between each edge and its duplicate.
+                        for i in 0..face.len() {
+                            let a = face[i];
+                            let b = face[(i + 1) % face.len()];
+                            let da = ensure_dup(a, self.vertices[a] + face_delta, &mut dup_map, &mut to_dup);
+                            let db = ensure_dup(b, self.vertices[b] + face_delta, &mut dup_map, &mut to_dup);
+                            face_builds.push(FaceBuild {
+                                orig: vec![a, b],
+                                dup: vec![db, da],
+                            });
+                        }
+                    }
+                } else {
+                    // Region extrude: all selected faces along shared `dir`.
+                    // Duplicate every affected vertex once.
+                    for &v in &affected {
+                        let new_pos = self.vertices[v] + delta;
+                        let _di = ensure_dup(v, new_pos, &mut dup_map, &mut to_dup);
+                    }
+
+                    // Cap: duplicate each selected face (all duplicated).
+                    for &fi in &self.selected_faces {
+                        let Some(face) = self.faces.get(fi) else { continue };
+                        let dup: Vec<usize> =
+                            face.iter().map(|&v| dup_map[&v]).collect();
+                        face_builds.push(FaceBuild { orig: dup.clone(), dup: vec![] });
+                    }
+
+                    // Side walls: boundary edges of the selected region.
+                    for &fi in &self.selected_faces {
+                        let Some(face) = self.faces.get(fi) else { continue };
+                        for i in 0..face.len() {
+                            let a = face[i];
+                            let b = face[(i + 1) % face.len()];
+                            let mut adjacent_selected = false;
+                            for &fj in &self.selected_faces {
+                                if fj == fi {
+                                    continue;
+                                }
+                                if let Some(f2) = self.faces.get(fj) {
+                                    if contains_edge(f2, a, b) {
+                                        adjacent_selected = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !adjacent_selected {
+                                let da = dup_map[&a];
+                                let db = dup_map[&b];
+                                face_builds.push(FaceBuild {
+                                    orig: vec![a, b],
+                                    dup: vec![db, da],
+                                });
+                            }
+                        }
+                    }
+
+                    // Remove original selected faces (they become interior / back faces).
+                    let mut keep: Vec<Vec<usize>> = Vec::new();
+                    for (i, f) in self.faces.drain(..).enumerate() {
+                        if !self.selected_faces.contains(&i) {
+                            keep.push(f);
+                        }
+                    }
+                    self.faces = keep;
+                    self.selected_faces.clear();
+                }
+            }
+            ElementMode::Edge => {
+                for &ei in &self.selected_edges {
+                    if let Some(&[a, b]) = self.edges.get(ei) {
+                        let da_pos = self.vertices[a] + delta;
+                        let db_pos = self.vertices[b] + delta;
+                        let da = ensure_dup(a, da_pos, &mut dup_map, &mut to_dup);
+                        let db = ensure_dup(b, db_pos, &mut dup_map, &mut to_dup);
+                        face_builds.push(FaceBuild {
+                            orig: vec![a, b],
+                            dup: vec![db, da],
+                        });
+                    }
+                }
+            }
+            ElementMode::Vertex => {}
+        }
+
+        // ---- Pass 2: append duplicated vertices to self.vertices -------------
+        let base = self.vertices.len();
+        for (_orig, new_pos) in &to_dup {
+            self.vertices.push(*new_pos);
+        }
+        let new_v_count = to_dup.len();
+
+        // ---- Pass 3: build final faces with real vertex indices --------------
+        // `base + rel` converts a to_dup-relative index into the final index.
+        let mut final_faces: Vec<Vec<usize>> = Vec::with_capacity(face_builds.len());
+        for fb in face_builds {
+            if fb.dup.is_empty() {
+                // All-duplicated face: every index is base + rel.
+                final_faces.push(
+                    fb.orig.iter().map(|&rel| base + rel).collect(),
+                );
+            } else {
+                // Mixed face: `orig` entries are original indices, `dup` entries are to_dup-relative.
+                // We interleave them: orig[0], orig[1], base+dup[0], base+dup[1].
+                final_faces.push(vec![
+                    fb.orig[0],
+                    fb.orig[1],
+                    base + fb.dup[0],
+                    base + fb.dup[1],
+                ]);
+            }
+        }
+
+        let new_f_count = final_faces.len();
+        self.faces.extend(final_faces);
+
+        self.rebuild_edges();
+
+        // Select the newly created elements.
+        self.selected_vertices = (base..self.vertices.len()).collect();
+        self.selected_faces = (self.faces.len() - new_f_count..self.faces.len()).collect();
+
+        (new_v_count, new_f_count)
+    }
 }
 
 fn ray_triangle(orig: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<f32> {
@@ -515,6 +719,37 @@ fn ray_segment_dist(ro: Vec3, rd: Vec3, p0: Vec3, p1: Vec3) -> Option<(f32, f32)
     Some((sc, dp.length()))
 }
 
+/// Compute face normal (area-weighted Newell for n-gons).
+fn face_normal(mesh: &EditableMesh, face: &[usize]) -> Vec3 {
+    if face.len() < 3 {
+        return Vec3::Y;
+    }
+    let mut normal = Vec3::ZERO;
+    for i in 0..face.len() {
+        let a = mesh.vertices[face[i]];
+        let b = mesh.vertices[face[(i + 1) % face.len()]];
+        normal += a.cross(b);
+    }
+    let n = normal.normalize_or_zero();
+    if n == Vec3::ZERO {
+        Vec3::Y
+    } else {
+        n
+    }
+}
+
+/// Check if `face` contains edge `(a, b)` in either direction.
+fn contains_edge(face: &[usize], a: usize, b: usize) -> bool {
+    for i in 0..face.len() {
+        let x = face[i];
+        let y = face[(i + 1) % face.len()];
+        if (x == a && y == b) || (x == b && y == a) {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +784,27 @@ mod tests {
         assert_eq!(hit_face, Some(1));
         let hit_vert = m.raycast_element(Vec3::new(1.0, 1.0, 5.0), Vec3::new(0.0, 0.0, -1.0), ElementMode::Vertex, 0.25);
         assert_eq!(hit_vert, Some(6));
+    }
+
+    #[test]
+    fn extrude_face_individual_adds_cap_and_side_walls() {
+        let mut m = EditableMesh::from_primitive(PrimitiveKind::Block, Vec3::splat(2.0));
+        // Face 1 is +Z (verts 4, 5, 6, 7). Select it.
+        m.select_element(ElementMode::Face, 1, false);
+        let (nv, nf) = m.extrude_selection(ElementMode::Face, Vec3::ZERO, 1.0, true);
+        assert!(nv > 0, "should create new vertices");
+        assert!(nf > 0, "should create cap + side wall faces");
+        assert!(!m.selected_faces.is_empty(), "new faces should be selected");
+        let (_bytes, _center, extents) = m.to_obj_bytes();
+        assert!((extents.z - 3.0).abs() < 0.01, "extents.z should be ~3.0, got {}", extents.z);
+    }
+
+    #[test]
+    fn extrude_edge_creates_quad() {
+        let mut m = EditableMesh::from_primitive(PrimitiveKind::Block, Vec3::splat(2.0));
+        m.select_element(ElementMode::Edge, 0, false);
+        let (nv, nf) = m.extrude_selection(ElementMode::Edge, Vec3::new(0.0, 0.0, 1.0), 1.0, false);
+        assert_eq!(nv, 2, "edge extrude duplicates 2 verts");
+        assert_eq!(nf, 1, "edge extrude creates 1 quad");
     }
 }
